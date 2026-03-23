@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ColorMatch Pro — Sistema Inteligente de Formulação</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0B0F14; overflow-x: hidden; }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; height: 20px; width: 100%; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #3B82F6; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.3); cursor: pointer; }
+  input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #3B82F6; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.3); cursor: pointer; border: none; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: transparent; }
+  input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: transparent; }
+  ::selection { background: #3B82F6; color: #fff; }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: #111820; }
+  ::-webkit-scrollbar-thumb { background: #253040; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useMemo } = React;
+
+// ── Color Science ────────────────────────────────────────────────────
+const lab2rgb = (L, a, b) => {
+  let y = (L + 16) / 116, x = a / 500 + y, z = y - b / 200;
+  [x, y, z] = [x, y, z].map((v) => {
+    const v3 = v * v * v;
+    return v3 > 0.008856 ? v3 : (v - 16 / 116) / 7.787;
+  });
+  x *= 0.95047; z *= 1.08883;
+  let r = x * 3.2406 + y * -1.5372 + z * -0.4986;
+  let g = x * -0.9689 + y * 1.8758 + z * 0.0415;
+  let bl = x * 0.0557 + y * -0.204 + z * 1.057;
+  [r, g, bl] = [r, g, bl].map((v) =>
+    Math.round(Math.max(0, Math.min(1, v > 0.0031308 ? 1.055 * Math.pow(v, 1 / 2.4) - 0.055 : 12.92 * v)) * 255)
+  );
+  return `rgb(${r},${g},${bl})`;
+};
+
+const deltaE00 = (L1, a1, b1, L2, a2, b2) => {
+  const rad = Math.PI / 180, avg = (a, b) => (a + b) / 2;
+  const C1 = Math.sqrt(a1 * a1 + b1 * b1), C2 = Math.sqrt(a2 * a2 + b2 * b2);
+  const Cb = avg(C1, C2), Cb7 = Math.pow(Cb, 7);
+  const G = 0.5 * (1 - Math.sqrt(Cb7 / (Cb7 + Math.pow(25, 7))));
+  const a1p = a1 * (1 + G), a2p = a2 * (1 + G);
+  const C1p = Math.sqrt(a1p * a1p + b1 * b1), C2p = Math.sqrt(a2p * a2p + b2 * b2);
+  let h1p = Math.atan2(b1, a1p) / rad, h2p = Math.atan2(b2, a2p) / rad;
+  if (h1p < 0) h1p += 360; if (h2p < 0) h2p += 360;
+  const dLp = L2 - L1, dCp = C2p - C1p;
+  let dhp = h2p - h1p;
+  if (Math.abs(dhp) > 180) dhp += dhp > 0 ? -360 : 360;
+  const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin((dhp / 2) * rad);
+  const Lbp = avg(L1, L2), Cbp = avg(C1p, C2p);
+  let Hbp = h1p + h2p;
+  if (Math.abs(h1p - h2p) > 180) Hbp += 360;
+  Hbp /= 2;
+  const T = 1 - 0.17 * Math.cos((Hbp - 30) * rad) + 0.24 * Math.cos(2 * Hbp * rad) + 0.32 * Math.cos((3 * Hbp + 6) * rad) - 0.2 * Math.cos((4 * Hbp - 63) * rad);
+  const SL = 1 + 0.015 * Math.pow(Lbp - 50, 2) / Math.sqrt(20 + Math.pow(Lbp - 50, 2));
+  const SC = 1 + 0.045 * Cbp, SH = 1 + 0.015 * Cbp * T;
+  const Cbp7 = Math.pow(Cbp, 7);
+  const RT = -2 * Math.sqrt(Cbp7 / (Cbp7 + Math.pow(25, 7))) * Math.sin(60 * Math.exp(-Math.pow((Hbp - 275) / 25, 2)) * rad);
+  return Math.sqrt(Math.pow(dLp / SL, 2) + Math.pow(dCp / SC, 2) + Math.pow(dHp / SH, 2) + RT * (dCp / SC) * (dHp / SH));
+};
+
+// ── Database ─────────────────────────────────────────────────────────
+const PIGMENTS = {
+  WP01: { name: "Branco", color: "#F5F5F0" },
+  WP02: { name: "Amarelo Óxido", color: "#C4A035" },
+  WP03: { name: "Magenta", color: "#C41E55" },
+  WP04: { name: "Vermelho Óxido", color: "#8B2500" },
+  WP06: { name: "Verde Óxido", color: "#2E5D2E" },
+  WP07: { name: "Azul", color: "#1A3F7A" },
+  WP08: { name: "Violeta", color: "#5B2C8B" },
+  WP12: { name: "Preto", color: "#1A1A1A" },
+  WP42: { name: "Vermelho Puro", color: "#CC1133" },
+  WP53: { name: "Laranja", color: "#E87420" },
+  WP69: { name: "Amarelo Puro", color: "#F0D020" },
+  WP71: { name: "Rosa", color: "#D06090" },
+  WP87: { name: "Ocre", color: "#B8860B" },
+  "WP88/P088": { name: "Azul Escuro", color: "#0D1F4B" },
+};
+
+const FORMULAS = [
+  { id: "X077", name: "CINZA X077", key3: "24.2347.CK.FB", lab: [62, -1, -3], pigments: { WP01: 85, WP12: 12, WP07: 2, WP08: 1 } },
+  { id: "X079", name: "AZUL X079", key3: "19.1770.CK.FB", lab: [42, -5, -28], pigments: { WP01: 40, WP07: 38, WP12: 15, WP08: 7 } },
+  { id: "X081", name: "CINZA X081", key3: "23.0493.CK.FB", lab: [58, -1, -2], pigments: { WP01: 78, WP12: 18, WP07: 3, WP08: 1 } },
+  { id: "X087", name: "AREIA X087", key3: "23.0453.CK.FB", lab: [72, 4, 18], pigments: { WP01: 68, WP87: 22, WP69: 8, WP53: 2 } },
+  { id: "X089", name: "CAMURÇA X089", key3: "23.1696.CK.FB", lab: [58, 12, 24], pigments: { WP01: 50, WP87: 30, WP04: 12, WP69: 5, WP53: 3 } },
+  { id: "X090", name: "CINZA X090", key3: "24.0351.CK.FB", lab: [55, 0, -4], pigments: { WP01: 72, WP12: 22, WP07: 4, WP08: 2 } },
+  { id: "X095", name: "MARROM X095", key3: "24.1167.CK.FB", lab: [38, 14, 22], pigments: { WP87: 35, WP04: 25, WP12: 20, WP01: 15, WP69: 5 } },
+  { id: "X096", name: "CINZA X096", key3: "25.0398.CK.FB", lab: [66, -2, -1], pigments: { WP01: 82, WP12: 14, WP07: 3, WP08: 1 } },
+  { id: "X097", name: "CINZA X097", key3: "23.2641.CK.FB", lab: [60, -1, -2], pigments: { WP01: 76, WP12: 20, WP07: 3, WP08: 1 } },
+  { id: "X098", name: "CARAMELO X098", key3: "24.0463.CK.FB", lab: [52, 18, 32], pigments: { WP87: 40, WP53: 20, WP04: 15, WP01: 18, WP69: 7 } },
+  { id: "X099", name: "PALHA X099", key3: "24.0137.CK.FB", lab: [78, 3, 16], pigments: { WP01: 72, WP87: 18, WP69: 8, WP53: 2 } },
+  { id: "X100", name: "CINZA X100", key3: "23.0464.CK.FB", lab: [64, -1, -2], pigments: { WP01: 80, WP12: 16, WP07: 3, WP08: 1 } },
+  { id: "X101", name: "AZUL X101", key3: "19.2796.CK.FB", lab: [35, 2, -35], pigments: { WP07: 45, WP01: 25, WP12: 20, WP08: 10 } },
+  { id: "X109", name: "VERDE X109", key3: "18.3040.CK.FB", lab: [45, -22, 15], pigments: { WP06: 40, WP01: 30, WP69: 15, WP12: 10, WP07: 5 } },
+  { id: "X120", name: "GELO X120", key3: "24.0803.CK.FB", lab: [88, 0, 4], pigments: { WP01: 94, WP87: 4, WP69: 2 } },
+  { id: "X122", name: "PALHA X122", key3: "24.0294.CK.FB", lab: [76, 4, 20], pigments: { WP01: 70, WP87: 20, WP69: 8, WP53: 2 } },
+  { id: "X129", name: "CREME X129", key3: "24.0294.CK.FB", lab: [84, 2, 14], pigments: { WP01: 82, WP87: 12, WP69: 5, WP53: 1 } },
+  { id: "X130", name: "AREIA X130", key3: "24.0299.CK.FB", lab: [70, 5, 20], pigments: { WP01: 65, WP87: 24, WP69: 8, WP53: 3 } },
+  { id: "X134", name: "CINZA X134", key3: "22.1855.CK.FB", lab: [50, 0, -3], pigments: { WP01: 65, WP12: 28, WP07: 5, WP08: 2 } },
+  { id: "X135", name: "AREIA X135", key3: "23.1604.CK.FB", lab: [68, 6, 22], pigments: { WP01: 60, WP87: 26, WP69: 10, WP53: 4 } },
+  { id: "X136", name: "BEGE X136", key3: "22.1593.CK.FB", lab: [74, 5, 18], pigments: { WP01: 70, WP87: 20, WP69: 7, WP53: 3 } },
+  { id: "X139", name: "VERDE X139", key3: "24.2300.CK.FB", lab: [48, -18, 12], pigments: { WP06: 35, WP01: 35, WP69: 15, WP12: 10, WP07: 5 } },
+  { id: "X140", name: "AREIA X140", key3: "20.0874.CK.FB", lab: [71, 5, 19], pigments: { WP87: 41, WP12: 20, WP69: 3, WP01: 36 } },
+  { id: "X141", name: "CINZA X141", key3: "23.0495.CK.FB", lab: [56, 0, -3], pigments: { WP01: 70, WP12: 24, WP07: 4, WP08: 2 } },
+  { id: "X148", name: "VERDE X148", key3: "25.0940.CK.FB", lab: [52, -20, 10], pigments: { WP06: 38, WP01: 32, WP69: 14, WP12: 10, WP07: 6 } },
+  { id: "X151", name: "VERDE X151", key3: "24.1271.CK.FB", lab: [46, -16, 8], pigments: { WP06: 32, WP01: 30, WP12: 18, WP69: 12, WP07: 8 } },
+  { id: "X155", name: "LARANJA X155", key3: "24.2288.CK.FB", lab: [60, 28, 48], pigments: { WP53: 40, WP69: 25, WP87: 15, WP01: 15, WP04: 5 } },
+  { id: "X162", name: "VERDE X162", key3: "24.2958.CK.FB", lab: [44, -24, 18], pigments: { WP06: 42, WP01: 25, WP69: 16, WP12: 12, WP07: 5 } },
+  { id: "X167", name: "AREIA X167", key3: "24.2860.CK.FB", lab: [69, 4, 17], pigments: { WP01: 64, WP87: 24, WP69: 9, WP53: 3 } },
+];
+
+const CUSTOM_FORMULAS = [
+  { id: "P02", name: "BRANCO SUJO", key3: "PARTY", lab: [90, 1, 8], pigments: { WP01: 92, WP87: 6, WP69: 2 }, client: "Estoque" },
+  { id: "P03", name: "ROSA CHOQUE II", key3: "RODRIGO REZENDE", lab: [52, 48, -5], pigments: { WP42: 35, WP71: 30, WP01: 30, WP08: 5 }, client: "Rodrigo Rezende" },
+  { id: "P06", name: "BRANCO PINHAL", key3: "17.2696.CK.F020", lab: [92, 0, 6], pigments: { WP01: 95, WP87: 4, WP69: 1 }, client: "Pinhal" },
+  { id: "P19", name: "OURO 18K", key3: "20.2068.CK.JO20", lab: [68, 8, 45], pigments: { WP69: 35, WP87: 30, WP53: 15, WP01: 15, WP04: 5 }, client: "Especial" },
+  { id: "P21", name: "CINZA CLARO ESP", key3: "16.1521.CR.FD5", lab: [70, -1, -2], pigments: { WP01: 84, WP12: 12, WP07: 3, WP08: 1 }, client: "Especial" },
+  { id: "P24", name: "CARLOR DE DUBAI", key3: "LARANJA", lab: [62, 30, 42], pigments: { WP53: 38, WP69: 22, WP87: 18, WP01: 16, WP04: 6 }, client: "Personalizado" },
+  { id: "P26", name: "SOPRO DE NEVE", key3: "17.2111.CK.F020", lab: [94, -1, 3], pigments: { WP01: 97, WP07: 2, WP69: 1 }, client: "Personalizado" },
+  { id: "P32", name: "CINZA UNIVER.BS", key3: "DURATEX-MATT SOFT.", lab: [58, -1, -4], pigments: { WP01: 74, WP12: 20, WP07: 4, WP08: 2 }, client: "Duratex" },
+];
+
+const ALL_FORMULAS = [...FORMULAS, ...CUSTOM_FORMULAS];
+
+// ── Components ───────────────────────────────────────────────────────
+const PigmentBar = ({ pigments, compact }) => {
+  const total = Object.values(pigments).reduce((s, v) => s + v, 0);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: compact ? 4 : 6, width: "100%" }}>
+      {Object.entries(pigments).sort((a, b) => b[1] - a[1]).map(([code, amount]) => {
+        const pct = (amount / total) * 100;
+        const pig = PIGMENTS[code];
+        return (
+          <div key={code} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: compact ? 11 : 13 }}>
+            <div style={{ width: compact ? 50 : 65, color: "#64748B", fontFamily: "'JetBrains Mono', monospace", flexShrink: 0 }}>{code}</div>
+            <div style={{ flex: 1, height: compact ? 14 : 18, background: "#1E2A38", borderRadius: 4, overflow: "hidden" }}>
+              <div style={{ width: pct + "%", height: "100%", background: pig ? pig.color : "#888", borderRadius: 4, transition: "width 0.6s cubic-bezier(0.22,1,0.36,1)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2)" }} />
+            </div>
+            <div style={{ width: compact ? 36 : 44, textAlign: "right", fontFamily: "'JetBrains Mono', monospace", fontWeight: 600, color: "#E8ECF0" }}>
+              {amount.toFixed(amount % 1 ? 1 : 0)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const ColorSwatch = ({ lab, size = 48 }) => (
+  <div style={{ width: size, height: size, borderRadius: 8, background: lab2rgb(lab[0], lab[1], lab[2]), border: "2px solid #253040", boxShadow: "0 2px 8px rgba(0,0,0,0.15)" }} />
+);
+
+const DEBadge = ({ value }) => {
+  const level = value < 1 ? "perfect" : value < 2 ? "excellent" : value < 3.5 ? "good" : value < 5 ? "acceptable" : "poor";
+  const cfg = { perfect: { bg: "#0A6847", text: "#A7F3D0", label: "Perfeito" }, excellent: { bg: "#166534", text: "#BBF7D0", label: "Excelente" }, good: { bg: "#854D0E", text: "#FEF08A", label: "Bom" }, acceptable: { bg: "#9A3412", text: "#FED7AA", label: "Aceitável" }, poor: { bg: "#991B1B", text: "#FECACA", label: "Fraco" } };
+  const c = cfg[level];
+  return (
+    <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: 20, background: c.bg, color: c.text, fontSize: 12, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>
+      <span>ΔE {value.toFixed(2)}</span>
+      <span style={{ opacity: 0.8, fontSize: 10, textTransform: "uppercase" }}>{c.label}</span>
+    </div>
+  );
+};
+
+// ── Main App ─────────────────────────────────────────────────────────
+function App() {
+  const [labL, setLabL] = useState(65);
+  const [labA, setLabA] = useState(3);
+  const [labB, setLabB] = useState(15);
+  const [view, setView] = useState("match");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedFormula, setSelectedFormula] = useState(null);
+  const [history, setHistory] = useState([
+    { date: "18/03/2026 09:42", targetLab: [65, 8, 22], matchId: "X140", matchName: "AREIA X140", de: 4.2, client: "Maria - Sala de estar", status: "approved" },
+    { date: "17/03/2026 15:10", targetLab: [55, -1, -5], matchId: "X090", matchName: "CINZA X090", de: 1.8, client: "João - Quarto", status: "approved" },
+    { date: "17/03/2026 11:30", targetLab: [48, 20, 35], matchId: "X098", matchName: "CARAMELO X098", de: 6.1, client: "Ana - Fachada", status: "adjusted" },
+    { date: "16/03/2026 14:20", targetLab: [72, 1, 8], matchId: "X120", matchName: "GELO X120", de: 7.5, client: "Pedro - Escritório", status: "rejected" },
+  ]);
+
+  const matches = useMemo(() =>
+    ALL_FORMULAS.map((f) => ({ ...f, de: deltaE00(labL, labA, labB, f.lab[0], f.lab[1], f.lab[2]) })).sort((a, b) => a.de - b.de).slice(0, 8),
+    [labL, labA, labB]
+  );
+
+  const filteredCatalog = useMemo(() => {
+    if (!searchTerm) return ALL_FORMULAS;
+    const s = searchTerm.toLowerCase();
+    return ALL_FORMULAS.filter((f) => f.name.toLowerCase().includes(s) || f.id.toLowerCase().includes(s) || f.key3.toLowerCase().includes(s));
+  }, [searchTerm]);
+
+  const targetRgb = lab2rgb(labL, labA, labB);
+
+  const s = { card: { background: "#161E28", borderRadius: 12, border: "1px solid #253040" } };
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#0B0F14", color: "#E8ECF0", fontFamily: "'Outfit', sans-serif" }}>
+      {/* Header */}
+      <div style={{ background: "linear-gradient(135deg, #0F172A, #1E293B)", borderBottom: "1px solid #253040", padding: "20px 24px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", maxWidth: 1100, margin: "0 auto", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 10, background: "linear-gradient(135deg, #3B82F6, #8B5CF6)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 18, color: "#fff", boxShadow: "0 4px 12px rgba(59,130,246,0.3)" }}>CM</div>
+            <div>
+              <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em" }}>ColorMatch Pro</div>
+              <div style={{ fontSize: 11, color: "#64748B", fontWeight: 500 }}>Sistema Inteligente de Formulação • COROB</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 2, background: "#111820", borderRadius: 10, padding: 3 }}>
+            {[["match", "🎯 Match"], ["catalog", "📋 Catálogo"], ["history", "📊 Histórico"]].map(([v, label]) => (
+              <button key={v} onClick={() => setView(v)} style={{ padding: "8px 16px", borderRadius: 8, border: "none", cursor: "pointer", background: view === v ? "#3B82F6" : "transparent", color: view === v ? "#fff" : "#94A3B8", fontSize: 13, fontWeight: 600, fontFamily: "inherit", transition: "all 0.2s" }}>{label}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ maxWidth: 1100, margin: "0 auto", padding: "24px 24px 40px" }}>
+
+        {/* ── MATCH ── */}
+        {view === "match" && (
+          <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 24 }}>
+            {/* Left */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div style={{ ...s.card, borderRadius: 16, overflow: "hidden" }}>
+                <div style={{ height: 140, background: targetRgb, display: "flex", alignItems: "end", padding: 16 }}>
+                  <div style={{ background: "rgba(0,0,0,0.6)", backdropFilter: "blur(8px)", padding: "6px 12px", borderRadius: 8, fontSize: 12, fontFamily: "'JetBrains Mono', monospace", color: "#fff" }}>
+                    L*{labL} a*{labA} b*{labB}
+                  </div>
+                </div>
+                <div style={{ padding: 16 }}>
+                  <div style={{ fontSize: 11, color: "#64748B", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>🔬 Valores do Espectrofotômetro</div>
+                  <div style={{ fontSize: 12, color: "#94A3B8", marginBottom: 16 }}>Insira os valores L*a*b* medidos ou ajuste manualmente</div>
+                  {[
+                    { label: "L* (Luminosidade)", value: labL, set: setLabL, min: 0, max: 100, gradient: "linear-gradient(to right, #000, #fff)" },
+                    { label: "a* (Verde → Vermelho)", value: labA, set: setLabA, min: -128, max: 127, gradient: "linear-gradient(to right, #00A86B, #FF0050)" },
+                    { label: "b* (Azul → Amarelo)", value: labB, set: setLabB, min: -128, max: 127, gradient: "linear-gradient(to right, #0050FF, #FFD700)" },
+                  ].map(({ label, value, set, min, max, gradient }) => (
+                    <div key={label} style={{ marginBottom: 14 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                        <span style={{ fontSize: 11, color: "#64748B" }}>{label}</span>
+                        <input type="number" value={value} onChange={(e) => set(Math.max(min, Math.min(max, Number(e.target.value))))}
+                          style={{ width: 52, background: "#111820", border: "1px solid #253040", borderRadius: 6, color: "#E8ECF0", padding: "2px 6px", textAlign: "center", fontSize: 13, fontFamily: "'JetBrains Mono', monospace", fontWeight: 600, outline: "none" }} />
+                      </div>
+                      <div style={{ position: "relative", height: 20 }}>
+                        <div style={{ position: "absolute", top: 8, left: 0, right: 0, height: 4, borderRadius: 2, background: gradient, opacity: 0.4 }} />
+                        <input type="range" min={min} max={max} value={value} onChange={(e) => set(Number(e.target.value))} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ ...s.card, padding: 16 }}>
+                <div style={{ fontSize: 11, color: "#64748B", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Presets Rápidos</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {[
+                    { name: "Branco", l: 95, a: 0, b: 2 }, { name: "Cinza", l: 55, a: -1, b: -3 },
+                    { name: "Bege", l: 74, a: 5, b: 18 }, { name: "Areia", l: 70, a: 5, b: 20 },
+                    { name: "Caramelo", l: 52, a: 18, b: 32 }, { name: "Marrom", l: 38, a: 14, b: 22 },
+                    { name: "Verde", l: 45, a: -22, b: 15 }, { name: "Azul", l: 42, a: -5, b: -28 },
+                  ].map((p) => (
+                    <button key={p.name} onClick={() => { setLabL(p.l); setLabA(p.a); setLabB(p.b); }}
+                      style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 10px", borderRadius: 8, border: "1px solid #253040", background: "#111820", cursor: "pointer", fontSize: 11, color: "#94A3B8", fontFamily: "inherit", transition: "all 0.15s" }}>
+                      <div style={{ width: 14, height: 14, borderRadius: 4, background: lab2rgb(p.l, p.a, p.b), border: "1px solid rgba(255,255,255,0.1)" }} />
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Results */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>Fórmulas Mais Próximas</div>
+                  <div style={{ fontSize: 12, color: "#64748B" }}>Ordenadas por ΔE*00 (menor = mais próxima)</div>
+                </div>
+                <div style={{ padding: "6px 12px", borderRadius: 8, background: "#161E28", border: "1px solid #253040", fontSize: 11, color: "#64748B" }}>
+                  {ALL_FORMULAS.length} fórmulas • Base WFOB 6501
+                </div>
+              </div>
+
+              {matches.map((m, i) => (
+                <div key={m.id} onClick={() => setSelectedFormula(selectedFormula && selectedFormula.id === m.id ? null : m)}
+                  style={{ ...s.card, padding: 16, cursor: "pointer", borderColor: selectedFormula && selectedFormula.id === m.id ? "#3B82F6" : "#253040", background: selectedFormula && selectedFormula.id === m.id ? "#1C2636" : "#161E28", transition: "all 0.2s", animation: "fadeIn 0.3s ease " + (i * 0.05) + "s both" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                    <div style={{ position: "relative" }}>
+                      <ColorSwatch lab={m.lab} size={44} />
+                      {i === 0 && <div style={{ position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: "50%", background: "#3B82F6", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 800 }}>1</div>}
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
+                        <span style={{ fontWeight: 700, fontSize: 14 }}>{m.name}</span>
+                        <span style={{ fontSize: 11, color: "#64748B", fontFamily: "'JetBrains Mono', monospace" }}>{m.id}</span>
+                        {m.client && <span style={{ fontSize: 9, padding: "2px 6px", borderRadius: 4, background: "#7C3AED22", color: "#A78BFA", fontWeight: 600, textTransform: "uppercase" }}>Personalizada</span>}
+                      </div>
+                      <div style={{ fontSize: 11, color: "#64748B", fontFamily: "'JetBrains Mono', monospace" }}>
+                        {m.key3} • L*{m.lab[0]} a*{m.lab[1]} b*{m.lab[2]}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+                      <DEBadge value={m.de} />
+                      <div style={{ display: "flex", gap: 4 }}>
+                        <div style={{ width: 20, height: 20, borderRadius: 4, background: targetRgb, border: "1px solid rgba(255,255,255,0.1)" }} title="Alvo" />
+                        <div style={{ fontSize: 12, color: "#64748B", lineHeight: "20px" }}>→</div>
+                        <div style={{ width: 20, height: 20, borderRadius: 4, background: lab2rgb(m.lab[0], m.lab[1], m.lab[2]), border: "1px solid rgba(255,255,255,0.1)" }} title="Fórmula" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedFormula && selectedFormula.id === m.id && (
+                    <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid #253040" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                        <div>
+                          <div style={{ fontSize: 11, color: "#64748B", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Composição de Pigmentos</div>
+                          <PigmentBar pigments={m.pigments} compact={true} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 11, color: "#64748B", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Sugestão de Correção</div>
+                          {m.de < 1 ? (
+                            <div style={{ fontSize: 13, color: "#4ADE80", fontWeight: 600, padding: "8px 0" }}>✅ Fórmula exata — dosificar sem ajuste</div>
+                          ) : (
+                            <div style={{ fontSize: 12, color: "#94A3B8", lineHeight: 1.7 }}>
+                              {labL > m.lab[0] + 3 && <div>▲ Aumentar <b>WP01</b> (branco) para clarear</div>}
+                              {labL < m.lab[0] - 3 && <div>▲ Aumentar <b>WP12</b> (preto) para escurecer</div>}
+                              {labA > m.lab[1] + 3 && <div>▲ Adicionar <b>WP04/WP42</b> (vermelho) +{(labA - m.lab[1]).toFixed(0)} unid.</div>}
+                              {labA < m.lab[1] - 3 && <div>▲ Adicionar <b>WP06</b> (verde) +{(m.lab[1] - labA).toFixed(0)} unid.</div>}
+                              {labB > m.lab[2] + 3 && <div>▲ Adicionar <b>WP69/WP87</b> (amarelo) +{(labB - m.lab[2]).toFixed(0)} unid.</div>}
+                              {labB < m.lab[2] - 3 && <div>▲ Adicionar <b>WP07</b> (azul) +{(m.lab[2] - labB).toFixed(0)} unid.</div>}
+                              {m.de < 3 && <div style={{ marginTop: 8, color: "#FBBF24" }}>⚡ Correção leve — ajustar e remedir</div>}
+                              {m.de >= 3 && m.de < 5 && <div style={{ marginTop: 8, color: "#FB923C" }}>⚠️ Correção moderada — fazer amostra teste</div>}
+                              {m.de >= 5 && <div style={{ marginTop: 8, color: "#F87171" }}>🔴 Diferença significativa — considerar fórmula personalizada</div>}
+                            </div>
+                          )}
+                          <button onClick={(e) => {
+                            e.stopPropagation();
+                            setHistory([{ date: new Date().toLocaleString("pt-BR"), targetLab: [labL, labA, labB], matchId: m.id, matchName: m.name, de: m.de, client: "Novo cliente", status: "pending" }, ...history]);
+                          }} style={{ marginTop: 12, padding: "8px 16px", borderRadius: 8, background: "#3B82F6", color: "#fff", border: "none", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
+                            💾 Salvar no Histórico
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ── CATALOG ── */}
+        {view === "catalog" && (
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 20 }}>
+              <input placeholder="Buscar por nome, código ou referência..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
+                style={{ flex: 1, padding: "12px 16px", borderRadius: 10, background: "#161E28", border: "1px solid #253040", color: "#E8ECF0", fontSize: 14, fontFamily: "inherit", outline: "none" }} />
+              <div style={{ fontSize: 13, color: "#64748B", whiteSpace: "nowrap" }}>{filteredCatalog.length} fórmulas</div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
+              {filteredCatalog.map((f) => (
+                <div key={f.id} style={{ ...s.card, overflow: "hidden", cursor: "pointer", transition: "all 0.2s" }}
+                  onClick={() => { setLabL(f.lab[0]); setLabA(f.lab[1]); setLabB(f.lab[2]); setView("match"); }}>
+                  <div style={{ height: 48, background: lab2rgb(f.lab[0], f.lab[1], f.lab[2]) }} />
+                  <div style={{ padding: 12 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13 }}>{f.name}</span>
+                      {f.client && <span style={{ fontSize: 8, padding: "1px 5px", borderRadius: 3, background: "#7C3AED22", color: "#A78BFA", fontWeight: 700 }}>CUSTOM</span>}
+                    </div>
+                    <div style={{ fontSize: 11, color: "#64748B", fontFamily: "'JetBrains Mono', monospace" }}>{f.id} • {f.key3}</div>
+                    <div style={{ fontSize: 10, color: "#64748B", marginTop: 4 }}>L*{f.lab[0]} a*{f.lab[1]} b*{f.lab[2]} • {Object.keys(f.pigments).length} pigmentos</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ── HISTORY ── */}
+        {view === "history" && (
+          <div>
+            <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Histórico de Matches</div>
+            <div style={{ fontSize: 12, color: "#64748B", marginBottom: 20 }}>Registro de todas as buscas e formulações realizadas</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {history.map((h, i) => {
+                const sc = { approved: { label: "Aprovado", bg: "#166534", color: "#4ADE80", icon: "✅" }, adjusted: { label: "Ajustado", bg: "#854D0E", color: "#FBBF24", icon: "🔧" }, rejected: { label: "Rejeitado", bg: "#991B1B", color: "#F87171", icon: "❌" }, pending: { label: "Pendente", bg: "#1E3A5F", color: "#60A5FA", icon: "⏳" } }[h.status];
+                return (
+                  <div key={i} style={{ background: "#161E28", borderRadius: 12, padding: 16, border: "1px solid #253040", display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                      <div style={{ width: 36, height: 36, borderRadius: 8, background: lab2rgb(h.targetLab[0], h.targetLab[1], h.targetLab[2]), border: "1px solid rgba(255,255,255,0.1)" }} />
+                      <div style={{ fontSize: 14, color: "#64748B" }}>→</div>
+                      <ColorSwatch lab={(ALL_FORMULAS.find((f) => f.id === h.matchId) || { lab: [50, 0, 0] }).lab} size={36} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 150 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>{h.matchName}</div>
+                      <div style={{ fontSize: 12, color: "#64748B" }}>{h.client} • {h.date}</div>
+                    </div>
+                    <DEBadge value={h.de} />
+                    <div style={{ padding: "4px 10px", borderRadius: 6, background: sc.bg, color: sc.color, fontSize: 11, fontWeight: 700 }}>{sc.icon} {sc.label}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginTop: 24 }}>
+              {[
+                { label: "Total Matches", value: history.length, icon: "🎯" },
+                { label: "Aprovados", value: history.filter((h) => h.status === "approved").length, icon: "✅" },
+                { label: "ΔE Médio", value: (history.reduce((s, h) => s + h.de, 0) / history.length).toFixed(1), icon: "📐" },
+                { label: "Taxa Aprovação", value: Math.round(history.filter((h) => h.status === "approved").length / history.length * 100) + "%", icon: "📊" },
+              ].map((st) => (
+                <div key={st.label} style={{ background: "#161E28", borderRadius: 12, padding: 16, border: "1px solid #253040", textAlign: "center" }}>
+                  <div style={{ fontSize: 24, marginBottom: 4 }}>{st.icon}</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, fontFamily: "'JetBrains Mono', monospace" }}>{st.value}</div>
+                  <div style={{ fontSize: 11, color: "#64748B", fontWeight: 500 }}>{st.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(<App />, document.getElementById("root"));
+</script>
+</body>
+</html>
